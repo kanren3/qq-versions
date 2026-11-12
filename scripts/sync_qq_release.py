@@ -25,6 +25,7 @@ from typing import Iterable
 
 
 OFFICIAL_SITE_URL = "https://im.qq.com/index/"
+SIGN_API_URL = "https://im.qq.com/http2rpc/gotrpc/noauth/trpc.qqntv2.urlsign.UrlSign/GetSign"
 PC_CONFIG_URLS = [
     "https://im.qq.com/proxy/domain/cdn-go.cn/qq-web/im.qq.com_new/latest/rainbow/pcConfig.json",
     "https://cdn-go.cn/qq-web/im.qq.com_new/latest/rainbow/pcConfig.json",
@@ -233,6 +234,28 @@ def github_release_exists(tag: str) -> bool:
         raise
 
 
+def sign_download_url(url: str, timeout: int = 30) -> str:
+    if not url.startswith("https://qqdl.gtimg.cn/qqfile/QQNTV2/"):
+        return url
+
+    req = urllib.request.Request(
+        SIGN_API_URL,
+        data=json.dumps({"url": url}).encode("utf-8"),
+        headers={
+            "User-Agent": USER_AGENT,
+            "Content-Type": "application/json",
+            "x-oidb": '{"uint32_command":"0x9b8e","uint32_service_type":1}',
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as response:
+        result = json.loads(response.read().decode("utf-8"))
+    signed_url = (result.get("data") or {}).get("url")
+    if result.get("retcode") != 0 or not isinstance(signed_url, str) or not signed_url:
+        raise RuntimeError(f"Could not sign QQ download URL {url}: {result}")
+    return signed_url
+
+
 def download(url: str, destination: Path, timeout: int = 60) -> str:
     destination.parent.mkdir(parents=True, exist_ok=True)
     tmp = destination.with_suffix(destination.suffix + ".tmp")
@@ -240,7 +263,8 @@ def download(url: str, destination: Path, timeout: int = 60) -> str:
 
     for attempt in range(1, 4):
         try:
-            with urllib.request.urlopen(request(url), timeout=timeout) as response:
+            download_url = sign_download_url(url, timeout)
+            with urllib.request.urlopen(request(download_url), timeout=timeout) as response:
                 with tmp.open("wb") as handle:
                     while True:
                         chunk = response.read(1024 * 1024)
