@@ -21,6 +21,8 @@ QQ Versions 是一个 QQ 官方安装包历史版本镜像。仓库会把可用�
 
 每个 Release 通常会附带 `SHA256SUMS.txt`，可用于校验下载文件是否完整。
 
+自动同步时，下载失败的安装包会被跳过，不影响其他包发布。Release 说明会列出跳过的包及失败原因，资产列表和校验和只包含成功下载的包；如果全部下载失败，则不创建 Release。
+
 ## 怎么用
 
 1. 打开 <https://rodert.github.io/qq-versions/>。

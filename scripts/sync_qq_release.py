@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -284,7 +285,12 @@ def download(url: str, destination: Path, timeout: int = 60) -> str:
     raise RuntimeError(f"Failed to download {url}")
 
 
-def write_release_body(path: Path, packages: list[Package], checksums: dict[str, str]) -> None:
+def write_release_body(
+    path: Path,
+    packages: list[Package],
+    checksums: dict[str, str],
+    skipped_packages: list[tuple[Package, str]],
+) -> None:
     now = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
     lines = [
         "Automated QQ installer mirror from the official QQ download configuration.",
@@ -306,6 +312,17 @@ def write_release_body(path: Path, packages: list[Package], checksums: dict[str,
     lines.extend(["", "Source URLs:"])
     for package in packages:
         lines.append(f"- `{package.target}`: {package.url}")
+
+    if skipped_packages:
+        lines.extend([
+            "",
+            "## Skipped downloads",
+            "",
+            "The following packages could not be downloaded and are not included in this release:",
+            "",
+        ])
+        for package, error in skipped_packages:
+            lines.append(f"- `{package.target}`: `{package.url}` ({error})")
 
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
@@ -368,6 +385,7 @@ def main() -> int:
     should_release = args.force or not exists
     checksums: dict[str, str] = {}
     asset_paths: list[str] = []
+    skipped_packages: list[tuple[Package, str]] = []
 
     print(f"Resolved release tag: {tag}")
     print(f"Resolved release title: {title}")
@@ -375,19 +393,33 @@ def main() -> int:
         print(f"Selected {package.target}: {package.url}")
 
     if should_release and not args.dry_run:
+        downloaded_packages: list[Package] = []
         for package in packages:
             destination = output_dir / package.filename
             print(f"Downloading {package.url} -> {destination}")
-            checksums[package.filename] = download(package.url, destination)
+            try:
+                checksum = download(package.url, destination)
+            except (OSError, http.client.HTTPException, ValueError, RuntimeError) as exc:
+                error = str(exc)
+                skipped_packages.append((package, error))
+                print(f"Warning: skipping {package.target} ({package.url}): {error}", file=sys.stderr)
+                continue
+            checksums[package.filename] = checksum
+            downloaded_packages.append(package)
             asset_paths.append(str(destination))
 
-        write_checksum_file(checksum_path, checksums)
-        asset_paths.append(str(checksum_path))
+        packages = downloaded_packages
+        if packages:
+            write_checksum_file(checksum_path, checksums)
+            asset_paths.append(str(checksum_path))
+        else:
+            should_release = False
+            print("No packages downloaded successfully; skipping release creation.", file=sys.stderr)
     else:
         reason = "dry run" if args.dry_run else "release already exists"
         print(f"Skipping downloads: {reason}")
 
-    write_release_body(body_path, packages, checksums)
+    write_release_body(body_path, packages, checksums, skipped_packages)
     asset_list_path.write_text("\n".join(asset_paths) + ("\n" if asset_paths else ""), encoding="utf-8")
 
     write_output("should_release", "true" if should_release and not args.dry_run else "false")
